@@ -6,6 +6,8 @@
   const $ = id => document.getElementById(id);
 
   /* ---------- Markup ---------- */
+  // The guide button sits in the footer; narrow screens move it beside the tuning knob.
+  const guideKey = `<span class="key">${L.guide || "Schedule"}</span>`;
   const knobInner = '<div class="rot"><div class="grip"></div><div class="cap"></div><div class="dot"></div></div>';
   document.body.insertAdjacentHTML("afterbegin", `
 <div class="receiver off" id="rx">
@@ -65,13 +67,14 @@
           <div class="knob big" id="tuneKnob" tabindex="0" role="slider" aria-label="${L.ariaTuning}">${knobInner}</div>
           <span class="label">${L.tuning}</span>
         </div>
+        ${C.guideZone ? `<button class="guide-btn side">${guideKey}</button>` : ""}
       </section>
     </div>
 
     <footer class="bottom">
       <button class="power" id="btnPower" aria-label="${L.ariaPower}"><span class="key">${L.power}</span><span class="led" id="ledPower"></span><span class="label">${L.powerNote}</span></button>
       <div class="foot-mid">
-        ${C.guideZone ? `<button class="guide-btn" id="btnGuide"><span class="key">${L.guide || "Schedule"}</span></button>` : ""}
+        ${C.guideZone ? `<button class="guide-btn foot">${guideKey}</button>` : ""}
         <span class="label wide">${L.phones}</span><span class="jack"></span>
         <span class="label wide" id="info" style="min-width:110px"></span>
       </div>
@@ -714,11 +717,11 @@ ${C.guideZone ? '<section class="guide" id="guide" hidden aria-live="off"></sect
     if (!el) return;
     guide.open = open;
     el.hidden = !open;
-    $("btnGuide")?.classList.toggle("lit", open);
+    document.querySelectorAll(".guide-btn").forEach(b => b.classList.toggle("lit", open));
     if (open) { delete el.dataset.station; renderGuide().then(() => el.scrollIntoView({ behavior: "smooth", block: "nearest" })); }
   }
   if (C.guideZone) {
-    $("btnGuide").addEventListener("click", () => setGuide(!guide.open));
+    document.querySelectorAll(".guide-btn").forEach(b => b.addEventListener("click", () => setGuide(!guide.open)));
     $("guide").addEventListener("click", e => {
       if (e.target.closest("#gClose")) { setGuide(false); return; }
       const r = e.target.closest(".g-row.has-about");

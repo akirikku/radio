@@ -239,6 +239,8 @@ canvas.spectrum { width: 100%; height: 38px; display: block; margin-top: 8px; }
 .guide-btn { background: none; border: 0; padding: 0; cursor: pointer; }
 .guide-btn .key { display: block; padding: 0 12px; height: 26px; line-height: 26px; font-size: 10px; letter-spacing: .08em; font-family: var(--font-body); }
 .guide-btn.lit .key { color: var(--amber); text-shadow: var(--amber-glow); }
+.guide-btn .key { white-space: nowrap; }
+.guide-btn.side { display: none; }
 .guide {
   width: 100%; max-width: 1112px; margin-top: 18px; padding: 14px 18px 10px;
   border-radius: 8px; background: linear-gradient(180deg, #0b1716, #071010);
@@ -301,6 +303,8 @@ canvas.spectrum { width: 100%; height: 38px; display: block; margin-top: 8px; }
   .controls { grid-template-columns: 1fr 1fr 1fr; grid-template-rows: auto; align-items: center; }
   .btns { grid-column: 1 / -1; }
   .knob-wrap.tune { grid-column: auto / span 2; }
+  .guide-btn.foot { display: none; }
+  .guide-btn.side { display: block; justify-self: center; }
   .scale.am, .dial-tag, .unit { display: none; }
   .dial { height: 66px; }
   .num { font-size: 9px; }
