@@ -282,13 +282,35 @@
     if (hls) { hls.destroy(); hls = null; }
   }
 
-  // KBS hands out signed stream links that expire, so fetch a fresh one on every tune.
+  // JSONP, for services that answer a script but send no CORS header.
+  let jsonpSeq = 0;
+  function jsonp(url) {
+    return new Promise((resolve, reject) => {
+      const name = `__radioJsonp${++jsonpSeq}`, el = document.createElement("script");
+      const done = () => { delete window[name]; el.remove(); clearTimeout(timer); };
+      const timer = setTimeout(() => { done(); reject(new Error("timeout")); }, 10000);
+      window[name] = data => { done(); resolve(data); };
+      el.onerror = () => { done(); reject(new Error("load")); };
+      el.src = `${url}${url.includes("?") ? "&" : "?"}callback=${name}`;
+      document.head.appendChild(el);
+    });
+  }
+
+  // KBS, MBC and SBS hand out signed stream links that expire, so fetch a fresh one on every tune.
   async function streamUrl(s) {
-    if (!s.kbs) return s.stream;
-    const r = await fetch(`https://cfpwwwapi.kbs.co.kr/api/v1/landing/live/channel_code/${s.kbs}`, { cache: "no-store" });
-    if (!r.ok) throw new Error(r.status);
-    const items = (await r.json()).channel_item || [];
-    return (items.find(c => c.media_type === "radio") || items[0])?.service_url;
+    if (s.kbs) {
+      const r = await fetch(`https://cfpwwwapi.kbs.co.kr/api/v1/landing/live/channel_code/${s.kbs}`, { cache: "no-store" });
+      if (!r.ok) throw new Error(r.status);
+      const items = (await r.json()).channel_item || [];
+      return (items.find(c => c.media_type === "radio") || items[0])?.service_url;
+    }
+    if (s.mbc) return (await jsonp(`https://sminiplay.imbc.com/aacplay.ashx?agent=webapp&channel=${s.mbc}`)).AACLiveURL;
+    if (s.sbsStream) {
+      const r = await fetch(`https://apis.sbs.co.kr/play-api/1.0/livestream/${s.sbsStream}?protocol=hls&ssl=Y`, { cache: "no-store" });
+      if (!r.ok) throw new Error(r.status);
+      return (await r.text()).trim();
+    }
+    return s.stream;
   }
 
   let loadSeq = 0;
@@ -401,6 +423,7 @@
   // Wrap text in Unicode direction isolates, so Arabic beside Latin (and digits between
   // them) can't reorder each other: "Umm Kulthum · أم كلثوم – 6of Oshof" stays in order.
   const iso = t => /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(t) ? `\u2068${t}\u2069` : t;
+  const KST = 9 * 3600e3; // Korea time, UTC+9
   const SOURCES = {
     // asia DREAM radio's station software: one history call per station.
     async asiadream(indexes) {
@@ -480,8 +503,7 @@
 
     // KBS publishes the program on air, not the song: show its title, host and time slot.
     async kbs(indexes) {
-      // Schedule times are "HHMMSSff" in Korea time (UTC+9).
-      const KST = 9 * 3600e3;
+      // Schedule times are "HHMMSSff" in Korea time.
       const at = hhmmss => {
         const k = new Date(Date.now() + KST);
         return Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate(),
@@ -511,7 +533,70 @@
       }));
       return out;
     },
+
+    // MBC publishes a weekly timetable: start times for each weekday, every program running
+    // until the next one starts. It's ~290 KB, so it's fetched once and kept for a few hours.
+    async mbc(indexes) {
+      if (!mbcTable || Date.now() - mbcTable.at > 6 * 3600e3) {
+        const r = await fetch("https://miniunit.imbc.com/Schedule?rtype=json");
+        if (!r.ok) throw new Error(r.status);
+        mbcTable = { at: Date.now(), programs: (await r.json()).Programs || [] };
+      }
+      const now = Date.now(), k = new Date(now + KST);
+      const midnight = Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate()) - KST;
+      const out = {};
+      for (const i of indexes) {
+        const s = STATIONS[i];
+        // Yesterday, today and tomorrow in Korea, as start instants in order.
+        const slots = [-1, 0, 1].flatMap(d => mbcTable.programs
+          .filter(p => p.Channel === s.mbcSchedule && p.LiveDays === "일월화수목금토"[(k.getUTCDay() + d + 7) % 7])
+          .map(p => ({ p, at: midnight + d * 864e5 + (+p.StartTime.slice(0, 2) * 60 + +p.StartTime.slice(2, 4)) * 60e3 })))
+          .sort((a, b) => a.at - b.at);
+        const cur = slots.filter(x => x.at <= now).pop(), next = cur && slots.find(x => x.at > cur.at);
+        out[i] = cur ? {
+          key: `${cur.p.BroadCastID}|${cur.at}`,
+          artist: cur.p.ProgramTitle || "", title: cur.p.DJ ? `${L.host || ""} ${cur.p.DJ}`.trim() : "",
+          art: cur.p.HDPicture || cur.p.Picture || s.logo || null, fit: "contain",
+          ts: cur.at, len: next ? next.at - cur.at : 0, noLookup: true,
+        } : stationCard(s);
+      }
+      return out;
+    },
+
+    // SBS reports the program on air and its time slot ("HH:MM", counting past 24:00 after midnight).
+    async sbs(indexes) {
+      const now = Date.now(), k = new Date(now + KST);
+      const midnight = Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate()) - KST;
+      const minutes = t => { const [h, m] = t.split(":").map(Number); return (h * 60 + m) % 1440; };
+      const out = {};
+      await Promise.all(indexes.map(async i => {
+        const s = STATIONS[i];
+        try {
+          const r = await fetch(`https://apis.sbs.co.kr/play-api/1.0/onair/channel/${s.sbs}?v_type=2&platform=pcweb&protocol=hls&ssl=Y`, { cache: "no-store" });
+          if (!r.ok) throw new Error(r.status);
+          const p = (await r.json()).onair?.info;
+          if (!p?.title || !p.starttime || !p.endtime) { out[i] = stationCard(s); return; }
+          let ts = midnight + minutes(p.starttime) * 60e3;
+          if (ts > now + 3600e3) ts -= 864e5; // started before midnight KST
+          const len = ((minutes(p.endtime) - minutes(p.starttime) + 1440) % 1440 || 1440) * 60e3;
+          out[i] = {
+            key: `${p.programid}|${p.starttime}`, artist: p.title, title: "",
+            art: p.thumbimg || s.logo || null, fit: "contain", ts, len, noLookup: true,
+          };
+        } catch (e) { console.warn("metadata", s.name, e); }
+      }));
+      return out;
+    },
+
+    // Stations with no program feed a browser may read: show the station's logo and description.
+    async logo(indexes) {
+      return Object.fromEntries(indexes.map(i => [i, stationCard(STATIONS[i])]));
+    },
   };
+  let mbcTable = null;
+  function stationCard(s) {
+    return { key: "station", artist: s.tagline || "", title: "", art: s.logo || null, fit: "contain", ts: null, len: 0, noLookup: true };
+  }
 
   // LISTEN.moe pushes each new song over a WebSocket, so keep one socket per station open
   // and report straight away; a poll just returns the latest song.

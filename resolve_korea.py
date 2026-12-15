@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Resolve stations-korea.md into korea/stations.js for the Korean player.
 
-stations-korea.md holds blocks of "Station name" followed by the station's page. This
-radio mixes three kinds of station, each recognized by its page URL. All are free of
-commercials, which is why ad-funded networks such as laut.fm are left out:
+stations-korea.md holds blocks of "Station name" followed by the station's page. Each kind
+of station is recognized by its page URL. Korean broadcasters' own commercials are welcome
+(they're part of listening like a local); ad platforms that insert ads aimed at overseas
+listeners, such as laut.fm, are left out.
 
   bigbradio.net/<channel>   Big B Radio, a nonprofit on Centova Cast. The page names the
                             Centova host; the stream and "now playing" call follow from it.
@@ -13,6 +14,12 @@ commercials, which is why ad-funded networks such as laut.fm are left out:
   onair.kbs.co.kr/...ch_code=<n>
                             KBS. Its stream links are signed and expire, so the player
                             asks KBS for a fresh one each time; here we only keep the code.
+  miniwebapp.imbc.com/index?channel=<sfm|mfm>
+                            MBC. Signed links too, from a service the player reads as JSONP.
+  sbs.co.kr/live/<code>     SBS. Signed links; SBS's on-air feed names the stream.
+  ebs.co.kr/..., cbs.co.kr/...
+                            EBS FM and CBS 98.1: fixed streams, no program feed a browser may
+                            read, so the player shows their logo.
 
 Run again whenever stations-korea.md changes:  python3 resolve_korea.py
 """
@@ -70,7 +77,53 @@ def kbs(s, url):
     }
 
 
-KINDS = {"bigbradio.net": bigb, "listen.moe": listenmoe, "onair.kbs.co.kr": kbs}
+MBC_SCHEDULE = {"sfm": "STFM", "mfm": "FM4U"}  # stream channel -> channel in MBC's timetable
+
+
+def mbc(s, url):
+    channel = urllib.parse.parse_qs(url.query)["channel"][0]
+    if channel not in MBC_SCHEDULE:
+        raise ValueError(f"unknown MBC channel {channel}")
+    if ".m3u8" not in get(f"https://sminiplay.imbc.com/aacplay.ashx?agent=webapp&channel={channel}"):
+        raise ValueError("MBC gave no stream link")
+    return {
+        "stream": None, "source": "mbc", "mbc": channel, "mbcSchedule": MBC_SCHEDULE[channel],
+        "logo": "https://mini.imbc.com/v2/img/mbcradio_icon.png",
+    }
+
+
+def sbs(s, url):
+    code = url.path.rstrip("/").split("/")[-1]  # sbs.co.kr/live/S08
+    info = json.loads(get(f"https://apis.sbs.co.kr/play-api/1.0/onair/channel/{code}?v_type=2&platform=pcweb&protocol=hls&ssl=Y"))
+    src = info["onair"]["source"]
+    stream = f"{src['channel']}/{src['stream']}"
+    if ".m3u8" not in get(f"https://apis.sbs.co.kr/play-api/1.0/livestream/{stream}?protocol=hls&ssl=Y"):
+        raise ValueError("SBS gave no stream link")
+    return {
+        "stream": None, "source": "sbs", "sbs": code, "sbsStream": stream,
+        "logo": "https://program-image.cloud.sbs.co.kr/og/2025/sbs_live.png",
+    }
+
+
+def fixed(stream, logo, tagline):
+    """Stations with a fixed stream and no program feed that a browser may read."""
+    def resolve(s, url):
+        if "#EXTM3U" not in get(stream):
+            raise ValueError("stream is down")
+        return {"stream": stream, "source": "logo", "logo": logo, "tagline": tagline}
+    return resolve
+
+
+KINDS = {
+    "bigbradio.net": bigb, "listen.moe": listenmoe, "onair.kbs.co.kr": kbs,
+    "miniwebapp.imbc.com": mbc, "sbs.co.kr": sbs,
+    # EBS's usual stream is its "visible radio" video; this is the audio-only one its Bandi app plays.
+    "ebs.co.kr": fixed("https://ebsonair.ebs.co.kr/fmradiobandiaod/bandiappaac/playlist.m3u8",
+                       "https://m.ebs.co.kr/common/img/ebs_logo.png", "교육방송 · 서울 104.5MHz"),
+    "cbs.co.kr": fixed("https://m-aac.cbs.co.kr/mweb_cbs981/_definst_/cbs981.stream/playlist.m3u8",
+                       "https://www.cbs.co.kr/data/cbs/upload/save/company/cbs16932936474782.png",
+                       "기독교방송 · 서울 98.1MHz"),
+}
 
 
 def main():
@@ -83,7 +136,7 @@ def main():
                 raise ValueError(f"don't know how to read {url.hostname}")
             r = {**s, **kind(s, url)}
             resolved.append(r)
-            print(f"ok   {s['name']}: {r['source']} {r['stream'] or 'kbs ' + r['kbs']}")
+            print(f"ok   {s['name']}: {r['source']} {r['stream'] or 'signed link, fetched on each tune'}")
         except Exception as e:  # keep going; one dead page shouldn't break the radio
             print(f"FAIL {s['name']}: {e}", file=sys.stderr)
     OUT.parent.mkdir(exist_ok=True)
