@@ -71,6 +71,7 @@
     <footer class="bottom">
       <button class="power" id="btnPower" aria-label="${L.ariaPower}"><span class="key">${L.power}</span><span class="led" id="ledPower"></span><span class="label">${L.powerNote}</span></button>
       <div class="foot-mid">
+        ${C.guideZone ? `<button class="guide-btn" id="btnGuide"><span class="key">${L.guide || "Schedule"}</span></button>` : ""}
         <span class="label wide">${L.phones}</span><span class="jack"></span>
         <span class="label wide" id="info" style="min-width:110px"></span>
       </div>
@@ -84,6 +85,7 @@
   </div>
   <div class="cheek right"></div>
 </div>
+${C.guideZone ? '<section class="guide" id="guide" hidden aria-live="off"></section>' : ""}
 <p class="hint">${L.keys}<br>${L.credit}</p>`);
   const rx = $("rx");
 
@@ -99,6 +101,7 @@
     set(k, v) { try { localStorage.setItem(C.id + "." + k, JSON.stringify(v)); } catch {} },
   };
 
+  const guide = { open: false, cache: {}, shown: null, about: null }; // program guide (편성표)
   const state = {
     power: false,
     idx: Math.min(store.get("idx", 0), Math.max(0, STATIONS.length - 1)),
@@ -372,6 +375,7 @@
     document.querySelectorAll(".marker").forEach((m, i) => m.classList.toggle("active", i === state.idx));
     const cached = state.nowByStation[state.idx];
     showMeta(cached || null, true);
+    renderGuide();
   }
 
   function setPower(on) {
@@ -527,37 +531,24 @@
             key: `${p.program_title}|${p.service_start_time}`,
             artist: p.program_title || "", title: p.program_actor ? `${L.host || ""} ${p.program_actor}`.trim() : "",
             // Program images and logos are wide, so fit them inside the square instead of cropping.
-            art: p.image_w || s.logo || null, fit: "contain", ts, len: end - ts, noLookup: true,
+            art: p.image_w || s.logo || null, fit: "contain", ts, len: end - ts, slot: true, noLookup: true,
           };
         } catch (e) { console.warn("metadata", s.name, e); }
       }));
       return out;
     },
 
-    // MBC publishes a weekly timetable: start times for each weekday, every program running
-    // until the next one starts. It's ~290 KB, so it's fetched once and kept for a few hours.
+    // MBC publishes a weekly timetable (see mbcPrograms).
     async mbc(indexes) {
-      if (!mbcTable || Date.now() - mbcTable.at > 6 * 3600e3) {
-        const r = await fetch("https://miniunit.imbc.com/Schedule?rtype=json");
-        if (!r.ok) throw new Error(r.status);
-        mbcTable = { at: Date.now(), programs: (await r.json()).Programs || [] };
-      }
-      const now = Date.now(), k = new Date(now + KST);
-      const midnight = Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate()) - KST;
-      const out = {};
+      await loadMbcTable();
+      const now = Date.now(), out = {};
       for (const i of indexes) {
-        const s = STATIONS[i];
-        // Yesterday, today and tomorrow in Korea, as start instants in order.
-        const slots = [-1, 0, 1].flatMap(d => mbcTable.programs
-          .filter(p => p.Channel === s.mbcSchedule && p.LiveDays === "일월화수목금토"[(k.getUTCDay() + d + 7) % 7])
-          .map(p => ({ p, at: midnight + d * 864e5 + (+p.StartTime.slice(0, 2) * 60 + +p.StartTime.slice(2, 4)) * 60e3 })))
-          .sort((a, b) => a.at - b.at);
-        const cur = slots.filter(x => x.at <= now).pop(), next = cur && slots.find(x => x.at > cur.at);
+        const s = STATIONS[i], items = mbcPrograms(s, -1, 1);
+        const cur = items.filter(x => x.start <= now).pop();
         out[i] = cur ? {
-          key: `${cur.p.BroadCastID}|${cur.at}`,
-          artist: cur.p.ProgramTitle || "", title: cur.p.DJ ? `${L.host || ""} ${cur.p.DJ}`.trim() : "",
-          art: cur.p.HDPicture || cur.p.Picture || s.logo || null, fit: "contain",
-          ts: cur.at, len: next ? next.at - cur.at : 0, noLookup: true,
+          key: `${cur.id}|${cur.start}`, artist: cur.title, title: cur.host ? `${L.host || ""} ${cur.host}`.trim() : "",
+          art: cur.img || s.logo || null, fit: "contain",
+          ts: cur.start, len: cur.end ? cur.end - cur.start : 0, slot: true, noLookup: true,
         } : stationCard(s);
       }
       return out;
@@ -581,7 +572,7 @@
           const len = ((minutes(p.endtime) - minutes(p.starttime) + 1440) % 1440 || 1440) * 60e3;
           out[i] = {
             key: `${p.programid}|${p.starttime}`, artist: p.title, title: "",
-            art: p.thumbimg || s.logo || null, fit: "contain", ts, len, noLookup: true,
+            art: p.thumbimg || s.logo || null, fit: "contain", ts, len, slot: true, noLookup: true,
           };
         } catch (e) { console.warn("metadata", s.name, e); }
       }));
@@ -593,9 +584,150 @@
       return Object.fromEntries(indexes.map(i => [i, stationCard(STATIONS[i])]));
     },
   };
+  // MBC's weekly timetable gives start times for each weekday, every program running until
+  // the next one starts. It's ~290 KB, so it's fetched once and kept for a few hours.
   let mbcTable = null;
+  async function loadMbcTable() {
+    if (mbcTable && Date.now() - mbcTable.at < 6 * 3600e3) return;
+    const r = await fetch("https://miniunit.imbc.com/Schedule?rtype=json");
+    if (!r.ok) throw new Error(r.status);
+    mbcTable = { at: Date.now(), programs: (await r.json()).Programs || [] };
+  }
+  // The station's programs from day `from` to day `to` (0 = today in Korea), in order.
+  function mbcPrograms(s, from, to) {
+    const k = new Date(Date.now() + KST);
+    const midnight = Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate()) - KST;
+    const items = [];
+    for (let d = from; d <= to + 1; d++) { // one day extra, so the last program has an end
+      const weekday = "일월화수목금토"[(((k.getUTCDay() + d) % 7) + 7) % 7];
+      for (const p of mbcTable.programs) {
+        if (p.Channel !== s.mbcSchedule || p.LiveDays !== weekday) continue;
+        const start = midnight + d * 864e5 + (+p.StartTime.slice(0, 2) * 60 + +p.StartTime.slice(2, 4)) * 60e3;
+        if (!items.some(x => x.start === start)) items.push({
+          id: p.BroadCastID, start, title: p.ProgramTitle || "", host: p.DJ || "",
+          img: p.HDPicture || p.Picture || null,
+        });
+      }
+    }
+    items.sort((a, b) => a.start - b.start);
+    items.forEach((x, i) => { x.end = items[i + 1]?.start || 0; });
+    return items.filter(x => x.end && x.start < midnight + (to + 1) * 864e5);
+  }
   function stationCard(s) {
     return { key: "station", artist: s.tagline || "", title: "", art: s.logo || null, fit: "contain", ts: null, len: 0, noLookup: true };
+  }
+
+  /* ---------- Program guide (편성표) ---------- */
+  // For stations whose broadcaster publishes a timetable a browser may read. Each program shows
+  // in the listener's own time zone, with the broadcaster's (C.guideZone) beside it.
+  const GUIDES = {
+    async kbs(s) {
+      const day = d => new Date(Date.now() + KST + d * 864e5).toISOString().slice(0, 10).replace(/-/g, "");
+      const r = await fetch(`https://static.api.kbs.co.kr/mediafactory/v1/schedule/weekly?rtype=json&local_station_code=00&channel_code=${s.kbs}&program_planned_date_from=${day(-1)}&program_planned_date_to=${day(1)}`);
+      if (!r.ok) throw new Error(r.status);
+      // service_date is the calendar day in Korea; times are "HHMMSSff".
+      const at = (d, hm) => Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), +hm.slice(0, 2), +hm.slice(2, 4)) - KST;
+      const seen = new Set();
+      return (await r.json()).flatMap(d => d.schedules || []).map(p => {
+        const start = at(p.service_date, p.service_start_time);
+        let end = at(p.service_date, p.service_end_time);
+        if (end <= start) end += 864e5;
+        return { start, end, title: p.program_title || "", host: p.program_actor || "", about: p.program_intention || "" };
+      }).filter(x => !seen.has(x.start) && seen.add(x.start)).sort((a, b) => a.start - b.start);
+    },
+    async mbc(s) { await loadMbcTable(); return mbcPrograms(s, -1, 1); },
+  };
+  const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const zoneName = (zone, ms) => new Intl.DateTimeFormat([], { timeZone: zone, timeZoneName: "short" })
+    .formatToParts(ms).find(x => x.type === "timeZoneName")?.value || "";
+  const homeTime = ms => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("ko-KR", { timeZone: C.guideZone, weekday: "short",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(ms).map(x => [x.type, x.value]));
+    return `${parts.weekday} ${parts.hour}:${parts.minute}`;
+  };
+  const localDay = ms => new Date(ms).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+
+  async function programsFor(i) {
+    const s = STATIONS[i], get = GUIDES[sourceOf(i)];
+    if (!get) return null;
+    const c = guide.cache[i];
+    if (c && Date.now() - c.at < 30 * 60e3) return c.items;
+    const items = await get(s);
+    guide.cache[i] = { at: Date.now(), items };
+    return items;
+  }
+
+  async function renderGuide() {
+    const el = $("guide");
+    if (!el || !guide.open) return;
+    const i = state.idx, s = STATIONS[i], now = Date.now();
+    let items;
+    try { items = await programsFor(i); } catch (e) { console.warn("guide", s.name, e); items = undefined; }
+    if (i !== state.idx || !guide.open) return; // retuned or closed meanwhile
+    const head = `<div class="g-head"><h2>${L.guide || "Schedule"} · ${esc(s.name)}</h2>
+      <button class="g-close" id="gClose" aria-label="Close">✕</button></div>`;
+    const cols = `<div class="g-cols"><span>${L.yourTime || "Your time"} · ${esc(zoneName(undefined, now))}</span>
+      <span>${L.homeTime || C.guideZone}</span><span>${L.program || "Program"}</span></div>`;
+    let body;
+    if (items === undefined) body = `<p class="g-none">${L.guideError || "Couldn't load the schedule."}</p>`;
+    else if (items === null) {
+      // No timetable: show the program on air, if the station reports one.
+      const m = state.nowByStation[i];
+      body = (m && m.slot ? row({ start: m.ts, end: m.ts + m.len, title: m.artist, host: "" }, now, -1) : "")
+        + `<p class="g-none">${L.noGuide || "This station publishes no schedule."}</p>`;
+    } else {
+      const shown = items.filter(x => x.end > now - 2 * 3600e3 && x.start < now + 24 * 3600e3);
+      let day = "";
+      body = shown.map((x, n) => {
+        const d = localDay(x.start), sep = d !== day ? `<div class="g-day">${esc(d)}</div>` : "";
+        day = d;
+        return sep + row(x, now, n);
+      }).join("") || `<p class="g-none">${L.noGuide || "No programs listed."}</p>`;
+      guide.shown = shown;
+    }
+    const list = el.querySelector(".g-list"), keepScroll = list && el.dataset.station === String(i) ? list.scrollTop : null;
+    el.innerHTML = head + cols + `<div class="g-list">${body}</div>`;
+    el.dataset.station = i;
+    const newList = el.querySelector(".g-list");
+    if (keepScroll != null) newList.scrollTop = keepScroll;
+    else {
+      // Scroll ON AIR into view with the program before it, just below the sticky day heading.
+      const cur = newList.querySelector(".now");
+      if (cur) {
+        const prev = cur.previousElementSibling, anchor = prev?.classList.contains("g-row") ? prev : cur;
+        const dayH = newList.querySelector(".g-day")?.offsetHeight || 0;
+        newList.scrollTop += anchor.getBoundingClientRect().top - newList.getBoundingClientRect().top - dayH;
+      }
+    }
+  }
+  function row(x, now, n) {
+    const on = x.start <= now && now < x.end, past = x.end <= now;
+    const host = x.host ? `<small>${esc(`${L.host || ""} ${x.host}`.trim())}</small>` : "";
+    const bar = on ? `<span class="g-bar"><i style="width:${((now - x.start) / (x.end - x.start) * 100).toFixed(1)}%"></i></span>` : "";
+    const about = guide.about === `${state.idx}|${x.start}` && x.about ? `<span class="g-about">${esc(x.about)}</span>` : "";
+    return `<div class="g-row${on ? " now" : past ? " past" : ""}${x.about ? " has-about" : ""}" data-n="${n}">
+      <span class="g-local">${esc(localTime(x.start))}</span><span class="g-home">${esc(homeTime(x.start))}</span>
+      <span class="g-prog"><b>${esc(x.title)}</b>${on ? `<em class="g-onair">${L.onAir || "ON AIR"}</em>` : ""}${host}${bar}${about}</span></div>`;
+  }
+  function setGuide(open) {
+    const el = $("guide");
+    if (!el) return;
+    guide.open = open;
+    el.hidden = !open;
+    $("btnGuide")?.classList.toggle("lit", open);
+    if (open) { delete el.dataset.station; renderGuide().then(() => el.scrollIntoView({ behavior: "smooth", block: "nearest" })); }
+  }
+  if (C.guideZone) {
+    $("btnGuide").addEventListener("click", () => setGuide(!guide.open));
+    $("guide").addEventListener("click", e => {
+      if (e.target.closest("#gClose")) { setGuide(false); return; }
+      const r = e.target.closest(".g-row.has-about");
+      if (!r || !guide.shown) return;
+      const k = `${state.idx}|${guide.shown[+r.dataset.n].start}`;
+      guide.about = guide.about === k ? null : k;
+      renderGuide();
+    });
+    setInterval(renderGuide, 30e3); // move the ON AIR mark along
   }
 
   // LISTEN.moe pushes each new song over a WebSocket, so keep one socket per station open
@@ -738,6 +870,7 @@
     img.src = src;
   }
 
+  const localTime = ms => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const fmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   function tickProgress() {
     const m = state.meta;
@@ -748,8 +881,9 @@
     }
     const pos = Math.min(Date.now() - m.ts, m.len);
     $("bar").style.width = (pos / m.len * 100) + "%";
-    $("tPos").textContent = fmt(pos);
-    $("tLen").textContent = fmt(m.len);
+    // A program shows its time slot in the listener's own time zone; a song its elapsed time.
+    $("tPos").textContent = m.slot ? localTime(m.ts) : fmt(pos);
+    $("tLen").textContent = m.slot ? localTime(m.ts + m.len) : fmt(m.len);
   }
 
   function updateMediaSession() {
@@ -911,6 +1045,7 @@
       case "ArrowUp": setVol(state.vol + 0.05); break;
       case "ArrowDown": setVol(state.vol - 0.05); break;
       case "s": case "S": setScan(!state.scan); break;
+      case "g": case "G": if (C.guideZone) setGuide(!guide.open); break;
       case "m": case "M": state.muted = !state.muted; applyVolume(); break;
       case " ": if (e.target.tagName === "BUTTON") return; setPower(!state.power); break;
       default: return;

@@ -48,7 +48,12 @@ After editing `stations.md`, run `python3 resolve_stations.py`, then commit and 
 
 KBS, MBC and SBS stream links expire, so the player fetches a fresh one each time you tune in (MBC's link service
 only answers JSONP). They publish the program on air rather than the song, so the display shows the program, host
-and time slot. EBS and CBS have no program feed a browser may read, so they show their logo. LISTEN.moe shows each song in
+and time slot. EBS and CBS have no program feed a browser may read, so they show their logo.
+
+The 편성표 button (or <kbd>G</kbd>) opens a program guide under the radio for the station you're on: the next 24
+hours from KBS's and MBC's published timetables, in your own time zone with Korea time alongside. Tap a program for
+its description. For program stations the display's progress bar shows the time slot in your time zone too. A page
+turns the guide on by setting `guideZone` (the broadcaster's time zone) in its config. LISTEN.moe shows each song in
 Hangul with its romanization alongside.
 
 After editing `stations-korea.md`, run `python3 resolve_korea.py`, then commit and push `korea/stations.js`.
