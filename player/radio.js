@@ -68,6 +68,7 @@
           <span class="label">${L.tuning}</span>
         </div>
         ${C.guideZone ? `<button class="guide-btn side">${guideKey}</button>` : ""}
+        ${C.clockZone ? `<div class="clock" aria-label="${L.clock || ""}"><span class="clock-city">${L.clock || ""}</span><span class="clock-time glow" id="clockTime">--:--:--</span></div>` : ""}
       </section>
     </div>
 
@@ -618,6 +619,15 @@ ${C.guideZone ? '<section class="guide" id="guide" hidden aria-live="off"></sect
   }
   function stationCard(s) {
     return { key: "station", artist: s.tagline || "", title: "", art: s.logo || null, fit: "contain", ts: null, len: 0, noLookup: true };
+  }
+
+  /* ---------- Clock ---------- */
+  // A digital clock under the tuning knob, in the stations' home time zone (C.clockZone).
+  if (C.clockZone) {
+    const clockFmt = new Intl.DateTimeFormat("en-GB", { timeZone: C.clockZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    const tickClock = () => { $("clockTime").textContent = clockFmt.format(Date.now()); };
+    tickClock();
+    setInterval(tickClock, 250); // 4× a second, so it never skips or lags a second
   }
 
   /* ---------- Program guide (편성표) ---------- */

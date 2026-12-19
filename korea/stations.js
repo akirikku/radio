@@ -33,6 +33,14 @@ window.STATIONS = [
     "logo": "https://padmin.static.kbs.co.kr/live/2025/3/11/1741700004397_443835.png"
   },
   {
+    "name": "CBS 표준FM",
+    "page": "https://www.cbs.co.kr/onair/fm",
+    "stream": "https://m-aac.cbs.co.kr/mweb_cbs981/_definst_/cbs981.stream/playlist.m3u8",
+    "source": "logo",
+    "logo": "https://www.cbs.co.kr/data/cbs/upload/save/company/cbs16932936474782.png",
+    "tagline": "기독교방송 · 서울 98.1MHz"
+  },
+  {
     "name": "KBS 2라디오",
     "page": "https://onair.kbs.co.kr/index.html?sname=onair&stype=live&ch_code=22",
     "stream": null,
@@ -50,6 +58,14 @@ window.STATIONS = [
     "logo": "https://mini.imbc.com/v2/img/mbcradio_icon.png"
   },
   {
+    "name": "EBS FM",
+    "page": "https://www.ebs.co.kr/onair/radio",
+    "stream": "https://ebsonair.ebs.co.kr/fmradiobandiaod/bandiappaac/playlist.m3u8",
+    "source": "logo",
+    "logo": "https://m.ebs.co.kr/common/img/ebs_logo.png",
+    "tagline": "교육방송 · 서울 104.5MHz"
+  },
+  {
     "name": "SBS 러브FM",
     "page": "https://www.sbs.co.kr/live/S08",
     "stream": null,
@@ -57,21 +73,5 @@ window.STATIONS = [
     "sbs": "S08",
     "sbsStream": "lovepc/lovefm2",
     "logo": "https://program-image.cloud.sbs.co.kr/og/2025/sbs_live.png"
-  },
-  {
-    "name": "CBS 표준FM",
-    "page": "https://www.cbs.co.kr/onair/fm",
-    "stream": "https://m-aac.cbs.co.kr/mweb_cbs981/_definst_/cbs981.stream/playlist.m3u8",
-    "source": "logo",
-    "logo": "https://www.cbs.co.kr/data/cbs/upload/save/company/cbs16932936474782.png",
-    "tagline": "기독교방송 · 서울 98.1MHz"
-  },
-  {
-    "name": "EBS FM",
-    "page": "https://www.ebs.co.kr/onair/radio",
-    "stream": "https://ebsonair.ebs.co.kr/fmradiobandiaod/bandiappaac/playlist.m3u8",
-    "source": "logo",
-    "logo": "https://m.ebs.co.kr/common/img/ebs_logo.png",
-    "tagline": "교육방송 · 서울 104.5MHz"
   }
 ];

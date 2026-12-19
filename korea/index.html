@@ -22,8 +22,11 @@
 window.RADIO = {
   id: "noeul",
   title: "노을 Noeul Radio",
-  band: { min: 88, max: 108, first: 89, last: 107 }, // Korean FM band
+  // Korean FM band. The presets are spaced evenly from first to last; this span puts preset 5 on
+  // 98.1 (CBS) and preset 8 on 104.5 (EBS), their real Seoul frequencies.
+  band: { min: 88, max: 108, first: 98.1 - 4 * 6.4 / 3, last: 98.1 + 4 * 6.4 / 3 },
   // Each station names its own song-info source (centova, listenmoe, kbs, mbc, sbs, logo) in stations.js.
+  clockZone: "Asia/Seoul", // the clock under the tuning knob
   guideZone: "Asia/Seoul", // the program guide shows Korea time beside the listener's
   labels: {
     mark: "노을", brand: "NOEUL", model: "NR-8800",
@@ -38,6 +41,7 @@ window.RADIO = {
     phones: "Phones",
     volume: 'Volume<br><span class="native">음량</span>',
     host: "진행",
+    clock: "서울",
     guide: "편성표", yourTime: "Your time", homeTime: "한국 KST", program: "Program · 프로그램",
     onAir: "ON AIR", noGuide: "No schedule published for this station · 편성표 없음",
     guideError: "Couldn't load the schedule · 편성표를 불러오지 못했습니다",
