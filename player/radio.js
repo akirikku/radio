@@ -68,7 +68,7 @@
           <span class="label">${L.tuning}</span>
         </div>
         ${C.guideZone ? `<button class="guide-btn side">${guideKey}</button>` : ""}
-        ${C.clockZone ? `<div class="clock" aria-label="${L.clock || ""}"><span class="clock-city">${L.clock || ""}</span><span class="clock-time glow" id="clockTime">--:--:--</span></div>` : ""}
+        ${C.clockZone ? `<div class="clock" role="timer" aria-label="${L.ariaClock || ""}">${L.clock ? `<span class="clock-city">${L.clock}</span>` : ""}<span class="clock-time glow" id="clockTime">--:--:--</span></div>` : ""}
       </section>
     </div>
 
